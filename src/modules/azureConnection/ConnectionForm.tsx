@@ -568,7 +568,7 @@ export const ConnectionForm: React.FC = () => {
                   helperText={
                     uncurlToken
                       ? '✓ Bearer token detected for Supabase card authorization'
-                      : 'Optional: Enter user token if required by Supabase RLS policies'
+                      : 'Paste Bearer token, or the full sb-…-auth-token session JSON from Tasquee Local Storage for auto-refresh'
                   }
                   slotProps={{
                     input: {

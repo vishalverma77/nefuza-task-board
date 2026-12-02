@@ -29,6 +29,12 @@ import { useSnackbar } from 'notistack';
 import type { RootState } from '../../app/store';
 import { setUncurlConfig } from '../azureConnection/connectionSlice';
 import { DEFAULT_UNCURL_CONFIG } from '../../services/uncurlApi';
+import {
+  parseTasqueeTokenInput,
+  setStoredRefreshToken,
+  signInToTasquee,
+  hasTasqueeAutoRefresh,
+} from '../../services/tasqueeAuth';
 import { formatApiError } from '../../utils/errorUtils';
 import type { UncurlConnectionConfig, WorkItem } from '../../types/azureDevOps';
 
@@ -60,6 +66,9 @@ export const TasqueeAuthDialog: React.FC<TasqueeAuthDialogProps> = ({
   const [requestUrl, setRequestUrl] = useState<string>(DEFAULT_UNCURL_CONFIG.requestUrl);
   const [localError, setLocalError] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
+  const [email, setEmail] = useState<string>('');
+  const [password, setPassword] = useState<string>('');
+  const [signingIn, setSigningIn] = useState<boolean>(false);
 
   useEffect(() => {
     if (open) {
@@ -95,13 +104,54 @@ export const TasqueeAuthDialog: React.FC<TasqueeAuthDialogProps> = ({
     }
   };
 
+  const handleSignIn = async () => {
+    if (!email.trim() || !password) {
+      setLocalError('Please enter your Tasquee email and password.');
+      return;
+    }
+    setSigningIn(true);
+    setLocalError(null);
+    try {
+      const { accessToken } = await signInToTasquee(email, password, apiKey.trim() || DEFAULT_UNCURL_CONFIG.apiKey);
+      setPassword('');
+      saveAndAuthorize(accessToken);
+      enqueueSnackbar('Signed in to Tasquee — token will now refresh automatically.', { variant: 'success' });
+    } catch (err: unknown) {
+      const msg = `Tasquee sign-in failed: ${(err as Error)?.message || 'unknown error'}. If you log in to Tasquee with Google/SSO, use the "paste session JSON" option below instead.`;
+      setLocalError(msg);
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const saveAndAuthorize = (cleanToken: string) => {
+    const newConfig: UncurlConnectionConfig = {
+      organization: 'uncurl:health',
+      requestUrl: requestUrl.trim() || DEFAULT_UNCURL_CONFIG.requestUrl,
+      apiKey: apiKey.trim() || DEFAULT_UNCURL_CONFIG.apiKey,
+      bearerToken: cleanToken,
+    };
+    localStorage.setItem(UNCURL_STORAGE_KEY, JSON.stringify(newConfig));
+    sessionStorage.setItem(UNCURL_STORAGE_KEY, JSON.stringify(newConfig));
+    dispatch(setUncurlConfig(newConfig));
+    if (onAuthorized) {
+      onAuthorized(cleanToken);
+    }
+    onClose();
+  };
+
   const handleSaveAndAuthorize = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanToken = bearerToken.trim().replace(/^Bearer\s+/i, '');
+    // Accepts a bare JWT, "Bearer <jwt>", or the full Supabase session JSON (enables auto-refresh)
+    const parsed = parseTasqueeTokenInput(bearerToken);
+    const cleanToken = parsed.accessToken;
 
     if (!cleanToken) {
       setLocalError('Please paste or enter your Tasquee Bearer Token.');
       return;
+    }
+    if (parsed.refreshToken) {
+      setStoredRefreshToken(parsed.refreshToken);
     }
 
     setLoading(true);
@@ -123,7 +173,12 @@ export const TasqueeAuthDialog: React.FC<TasqueeAuthDialogProps> = ({
       if (onAuthorized) {
         onAuthorized(cleanToken);
       }
-      enqueueSnackbar('Tasquee token authorized successfully!', { variant: 'success' });
+      enqueueSnackbar(
+        parsed.refreshToken || hasTasqueeAutoRefresh()
+          ? 'Tasquee token authorized — auto-refresh enabled.'
+          : 'Tasquee token authorized. Note: a bare token expires in ~1 hour (paste the session JSON to enable auto-refresh).',
+        { variant: 'success' }
+      );
       onClose();
     } catch (err: unknown) {
       const msg = formatApiError(err, 'Failed to save authorization.');
@@ -261,11 +316,58 @@ export const TasqueeAuthDialog: React.FC<TasqueeAuthDialogProps> = ({
             </Box>
           )}
 
-          {/* Bearer Token Input Field */}
+          {/* Option 1: Sign in (own session + auto-refresh) */}
+          <Paper variant="outlined" sx={{ p: 2, mb: 2.5, borderRadius: 2 }}>
+            <Typography variant="body2" sx={{ fontWeight: 800, mb: 0.4 }}>
+              Option 1 (Recommended): Sign in with your Tasquee account
+            </Typography>
+            <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mb: 1.5 }}>
+              Token refreshes automatically — no more copying it every hour. Your password is used once and never stored.
+            </Typography>
+            <Box sx={{ display: 'flex', gap: 1, flexDirection: { xs: 'column', sm: 'row' } }}>
+              <TextField
+                size="small"
+                label="Email"
+                type="email"
+                autoComplete="username"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                disabled={signingIn || loading}
+                sx={{ flex: 1 }}
+              />
+              <TextField
+                size="small"
+                label="Password"
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleSignIn();
+                  }
+                }}
+                disabled={signingIn || loading}
+                sx={{ flex: 1 }}
+              />
+              <Button
+                variant="outlined"
+                onClick={() => void handleSignIn()}
+                disabled={signingIn || loading || !email.trim() || !password}
+                startIcon={signingIn ? <CircularProgress size={14} color="inherit" /> : undefined}
+                sx={{ textTransform: 'none', fontWeight: 700, whiteSpace: 'nowrap', borderColor: '#356854', color: '#356854' }}
+              >
+                {signingIn ? 'Signing in...' : 'Sign in'}
+              </Button>
+            </Box>
+          </Paper>
+
+          {/* Option 2: Bearer Token / Session JSON Input Field */}
           <Box sx={{ mb: 2 }}>
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 0.8 }}>
               <Typography variant="body2" sx={{ fontWeight: 700, color: 'text.primary' }}>
-                Tasquee Bearer Token / JWT Token <span style={{ color: '#ef4444' }}>*</span>
+                Option 2: Session JSON or Bearer Token
               </Typography>
               <Button
                 size="small"
@@ -287,7 +389,7 @@ export const TasqueeAuthDialog: React.FC<TasqueeAuthDialogProps> = ({
               type={showToken ? 'text' : 'password'}
               value={bearerToken}
               onChange={(e) => setBearerToken(e.target.value)}
-              placeholder="Paste your active Bearer token (JWT) here..."
+              placeholder='Paste the session JSON ({"access_token": ..., "refresh_token": ...}) or a Bearer token...'
               disabled={loading}
               sx={{
                 '& .MuiInputBase-root': {
@@ -312,7 +414,10 @@ export const TasqueeAuthDialog: React.FC<TasqueeAuthDialogProps> = ({
               }}
             />
             <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 0.6 }}>
-              Inspect your browser Network tab in Tasquee &rarr; copy the value of the <code>Authorization: Bearer &lt;token&gt;</code> header.
+              <strong>Auto-refresh:</strong> In Tasquee open DevTools &rarr; Application &rarr; Local Storage &rarr; copy the value of{' '}
+              <code>sb-qoqnojeyetyicosfifdu-auth-token</code> (the whole JSON) and paste it here.
+              <br />
+              A bare <code>Authorization: Bearer &lt;token&gt;</code> from the Network tab also works, but expires in ~1 hour.
             </Typography>
           </Box>
 

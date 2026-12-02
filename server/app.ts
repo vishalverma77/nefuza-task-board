@@ -6,7 +6,7 @@ import axios from 'axios';
 export const azureProxyApp = express();
 
 azureProxyApp.use(cors());
-azureProxyApp.use(express.json());
+azureProxyApp.use(express.json({ limit: '10mb' }));
 
 // Mask PAT for safe server logging
 const maskPat = (pat?: string) => {

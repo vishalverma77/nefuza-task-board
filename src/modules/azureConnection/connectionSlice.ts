@@ -1,6 +1,7 @@
 import { createSlice } from '@reduxjs/toolkit';
 import type { PayloadAction } from '@reduxjs/toolkit';
 import type { AzureConnectionConfig, WorkItem, OrgType, UncurlConnectionConfig } from '../../types/azureDevOps';
+import { parseTasqueeTokenInput, setStoredRefreshToken } from '../../services/tasqueeAuth';
 
 interface ConnectionState {
   config: AzureConnectionConfig | null;
@@ -82,6 +83,12 @@ export const connectionSlice = createSlice({
       }
     },
     setUncurlConfig: (state, action: PayloadAction<UncurlConnectionConfig>) => {
+      // Accept a bare JWT, "Bearer <jwt>", or the full Supabase session JSON (access + refresh token)
+      const parsedToken = parseTasqueeTokenInput(action.payload.bearerToken || '');
+      if (parsedToken.refreshToken) {
+        setStoredRefreshToken(parsedToken.refreshToken);
+      }
+      action.payload = { ...action.payload, bearerToken: parsedToken.accessToken };
       state.uncurlConfig = action.payload;
       state.activeOrg = 'uncurl:health';
       state.isConnected = true;
@@ -92,6 +99,12 @@ export const connectionSlice = createSlice({
         localStorage.setItem(ACTIVE_ORG_KEY, 'uncurl:health');
       } catch (e) {
         console.error('Failed to write uncurl session storage', e);
+      }
+    },
+    /** Silently swaps in an auto-refreshed Tasquee access token (no org switch / reconnect). */
+    updateUncurlToken: (state, action: PayloadAction<string>) => {
+      if (state.uncurlConfig) {
+        state.uncurlConfig.bearerToken = action.payload;
       }
     },
     switchOrganization: (state, action: PayloadAction<OrgType>) => {
@@ -153,6 +166,7 @@ export const connectionSlice = createSlice({
 export const {
   setConnection,
   setUncurlConfig,
+  updateUncurlToken,
   switchOrganization,
   disconnect,
   toggleThemeMode,

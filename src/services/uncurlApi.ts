@@ -1,5 +1,6 @@
 import { apiClient } from './apiClient';
 import type { WorkItem, UncurlConnectionConfig, WorkItemState } from '../types/azureDevOps';
+import { ensureFreshTasqueeConfig, hasTasqueeAutoRefresh } from './tasqueeAuth';
 
 export const DEFAULT_UNCURL_CONFIG: UncurlConnectionConfig = {
   organization: 'uncurl:health',
@@ -317,14 +318,13 @@ export const mapBoardCardToWorkItem = (
 /**
  * Fetches cards and initial hours from Supabase via our backend proxy
  */
-export const fetchUncurlWorkItems = async (config: UncurlConnectionConfig): Promise<WorkItem[]> => {
-  if (!config.requestUrl || !config.apiKey || !config.bearerToken) {
+export const fetchUncurlWorkItems = async (rawConfig: UncurlConnectionConfig): Promise<WorkItem[]> => {
+  if (!rawConfig.requestUrl || !rawConfig.apiKey || !rawConfig.bearerToken) {
     throw new Error('Tasquee Board credentials are incomplete. Please provide your Bearer token.');
   }
 
-  const cleanToken = config.bearerToken.trim().startsWith('Bearer ')
-    ? config.bearerToken.trim()
-    : `Bearer ${config.bearerToken.trim()}`;
+  let config = await ensureFreshTasqueeConfig(rawConfig);
+  let cleanToken = `Bearer ${config.bearerToken.trim().replace(/^Bearer\s+/i, '')}`;
 
   // Helper for resilient board cards fetch
   const getCardsData = async (): Promise<Record<string, unknown>[]> => {
@@ -343,14 +343,27 @@ export const fetchUncurlWorkItems = async (config: UncurlConnectionConfig): Prom
     } catch {
       // Fallback: Direct call to Supabase REST API
     }
-    const resp = await fetch(config.requestUrl.trim(), {
-      headers: {
-        apikey: config.apiKey.trim(),
-        Authorization: cleanToken,
-        Accept: 'application/json',
-      },
-    });
+    const doFetch = () =>
+      fetch(config.requestUrl.trim(), {
+        headers: {
+          apikey: config.apiKey.trim(),
+          Authorization: cleanToken,
+          Accept: 'application/json',
+        },
+      });
+    let resp = await doFetch();
+    if (resp.status === 401 && hasTasqueeAutoRefresh()) {
+      // Token expired mid-session: force a refresh and retry once
+      config = await ensureFreshTasqueeConfig(config, true);
+      cleanToken = `Bearer ${config.bearerToken.trim().replace(/^Bearer\s+/i, '')}`;
+      resp = await doFetch();
+    }
     if (!resp.ok) {
+      if (resp.status === 401) {
+        throw new Error(
+          'Tasquee token expired (HTTP 401). Please re-authorize — sign in with your Tasquee email/password or paste the full session JSON to enable auto-refresh.'
+        );
+      }
       throw new Error(`Failed to fetch tasks from Tasquee Board (HTTP ${resp.status})`);
     }
     return (await resp.json()) as Record<string, unknown>[];
@@ -427,11 +440,12 @@ export const fetchUncurlWorkItems = async (config: UncurlConnectionConfig): Prom
  */
 export const fetchUncurlCardHours = async (
   cardId: string,
-  config: UncurlConnectionConfig
+  rawConfig: UncurlConnectionConfig
 ): Promise<CardHourEntry[]> => {
-  if (!cardId || !config.apiKey || !config.bearerToken) {
+  if (!cardId || !rawConfig.apiKey || !rawConfig.bearerToken) {
     return [];
   }
+  const config = await ensureFreshTasqueeConfig(rawConfig);
 
   try {
     const response = await apiClient.post<{ success: boolean; data: CardHourEntry[]; message?: string }>(
@@ -496,11 +510,12 @@ export const ALL_TASQUEE_BOARD_CARDS_URL =
  */
 export const createTasqueeCard = async (
   cardData: CreateTasqueeCardPayload,
-  config: UncurlConnectionConfig
+  rawConfig: UncurlConnectionConfig
 ): Promise<Record<string, unknown>> => {
-  if (!config.apiKey || !config.bearerToken) {
+  if (!rawConfig.apiKey || !rawConfig.bearerToken) {
     throw new Error('Tasquee Bearer Token is required. Please authorize your token first.');
   }
+  const config = await ensureFreshTasqueeConfig(rawConfig);
 
   const payloadCard = {
     column_id: cardData.column_id || '5466d98a-aebc-4d5d-beb0-f32ad41453db',
@@ -578,11 +593,12 @@ export const createTasqueeCard = async (
  * If a card is deleted in Tasquee, it will no longer be returned here.
  */
 export const fetchTasqueeExistingTaskIds = async (
-  config: UncurlConnectionConfig
+  rawConfig: UncurlConnectionConfig
 ): Promise<number[]> => {
-  if (!config.apiKey || !config.bearerToken) {
+  if (!rawConfig.apiKey || !rawConfig.bearerToken) {
     return [];
   }
+  const config = await ensureFreshTasqueeConfig(rawConfig);
 
   const cleanToken = config.bearerToken.trim().startsWith('Bearer ')
     ? config.bearerToken.trim()
@@ -655,11 +671,12 @@ export interface LogCardHoursPayload {
  */
 export const logCardHours = async (
   payload: LogCardHoursPayload,
-  config: UncurlConnectionConfig
+  rawConfig: UncurlConnectionConfig
 ): Promise<CardHourEntry> => {
-  if (!config.apiKey || !config.bearerToken) {
+  if (!rawConfig.apiKey || !rawConfig.bearerToken) {
     throw new Error('Tasquee Bearer Token is required to log hours. Please authorize your session first.');
   }
+  const config = await ensureFreshTasqueeConfig(rawConfig);
 
   const hoursData = {
     card_id: payload.card_id,
@@ -716,9 +733,10 @@ export const logCardHours = async (
  */
 export const findTasqueeCardForTask = async (
   taskId: number | string,
-  config: UncurlConnectionConfig
+  rawConfig: UncurlConnectionConfig
 ): Promise<{ id: string; title: string } | null> => {
-  if (!config.apiKey || !config.bearerToken) return null;
+  if (!rawConfig.apiKey || !rawConfig.bearerToken) return null;
+  const config = await ensureFreshTasqueeConfig(rawConfig);
 
   const cleanToken = config.bearerToken.trim().startsWith('Bearer ')
     ? config.bearerToken.trim()
@@ -818,7 +836,7 @@ export const syncTasqueeHoursForNefuzaTasks = async (
   }
 
   // 2. Determine effective Tasquee Bearer Token
-  const effectiveConfig: UncurlConnectionConfig | null =
+  const rawEffectiveConfig: UncurlConnectionConfig | null =
     customConfig?.bearerToken
       ? customConfig
       : (() => {
@@ -841,9 +859,10 @@ export const syncTasqueeHoursForNefuzaTasks = async (
           return null;
         })();
 
-  if (!effectiveConfig?.bearerToken) {
+  if (!rawEffectiveConfig?.bearerToken) {
     return workItems;
   }
+  const effectiveConfig = await ensureFreshTasqueeConfig(rawEffectiveConfig);
 
   const cleanToken = effectiveConfig.bearerToken.trim().startsWith('Bearer ')
     ? effectiveConfig.bearerToken.trim()

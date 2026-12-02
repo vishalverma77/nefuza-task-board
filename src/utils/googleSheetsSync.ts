@@ -442,6 +442,7 @@ export const syncTasksToGoogleSheet = async ({
   };
 
   // 1. Try Backend Proxy first
+  let proxyError = '';
   try {
     const response = await apiClient.post<SyncGoogleSheetResult>(
       '/sync-google-sheet',
@@ -454,11 +455,25 @@ export const syncTasksToGoogleSheet = async ({
       }
     );
 
-    if (response.data && response.data.success !== false) {
-      return response.data;
+    const data = response.data as unknown;
+    if (data && typeof data === 'object' && (data as SyncGoogleSheetResult).success === true) {
+      const result = data as SyncGoogleSheetResult;
+      return {
+        success: true,
+        message: result.message || `Tab "${payload.sheetName}" synced to Google Sheet successfully!`,
+        tasksCount: result.tasksCount ?? payload.rows.length,
+      };
     }
-  } catch {
-    // Fallback to direct client-side fetch to Google Apps Script Webhook
+    if (data && typeof data === 'object' && (data as SyncGoogleSheetResult).message) {
+      proxyError = (data as SyncGoogleSheetResult).message;
+    }
+  } catch (proxyErr: unknown) {
+    // Proxy unavailable (e.g. 404 on an outdated backend deployment) or Apps Script error.
+    // Keep the message, then fall back to a direct client-side call.
+    const errData = (proxyErr as { response?: { status?: number; data?: { message?: string } } })?.response;
+    if (errData?.data && typeof errData.data === 'object' && errData.data.message) {
+      proxyError = errData.data.message;
+    }
   }
 
   // 2. Direct client-side fetch fallback to Google Apps Script Webhook
@@ -486,6 +501,9 @@ export const syncTasksToGoogleSheet = async ({
       if (resText.includes('accounts.google.com') || resText.includes('<!DOCTYPE') || resText.includes('<html')) {
         throw new Error('[HTTP 403] Google Apps Script Access Denied: In Apps Script, click Deploy > Manage deployments > Edit > set "Who has access" to "Anyone", then re-deploy.');
       }
+      if (!res.ok) {
+        throw new Error(`Google Apps Script responded with HTTP ${res.status}: ${resText.slice(0, 200)}`);
+      }
     }
 
     if (resJson.success === false) {
@@ -498,6 +516,8 @@ export const syncTasksToGoogleSheet = async ({
       tasksCount: payload.rows.length,
     };
   } catch (directErr: unknown) {
-    throw new Error(formatApiError(directErr, 'Failed to sync with Google Sheet Webhook.'));
+    const directMsg = formatApiError(directErr, 'Failed to sync with Google Sheet Webhook.');
+    // A browser "Failed to fetch" is usually CORS/network noise; prefer the real Apps Script error from the proxy.
+    throw new Error(proxyError ? `${proxyError}` : directMsg);
   }
 };
