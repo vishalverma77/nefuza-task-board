@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import {
   Dialog,
@@ -32,9 +32,10 @@ import type { RootState } from '../../app/store';
 import { switchOrganization, setUncurlConfig } from '../azureConnection/connectionSlice';
 import type { OrgType, UncurlConnectionConfig } from '../../types/azureDevOps';
 import { DEFAULT_UNCURL_CONFIG } from '../../services/uncurlApi';
+import { getJwtEmail, hasTasqueeAutoRefresh, isTokenExpiring } from '../../services/tasqueeAuth';
+import { TasqueeConnectPanel } from '../tasqueeAuth/TasqueeConnectPanel';
 
 const AUTH_STORAGE_KEY = 'sg_workspace_auth_unlocked';
-const UNCURL_STORAGE_KEY = 'uncurl_health_session';
 const HARDCODED_EMAIL = 'vishalverma@syncglob.com';
 const HARDCODED_PASS = 'asdf;lkjqwerpoiu';
 
@@ -58,58 +59,16 @@ export const SecretWorkspaceDialog: React.FC<SecretWorkspaceDialogProps> = ({ op
   const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  // Uncurl Token Configuration Sub-Form
+  // Tasquee connection section
   const [showTokenConfig, setShowTokenConfig] = useState(false);
-  const [requestUrl, setRequestUrl] = useState(
-    uncurlConfig?.requestUrl || DEFAULT_UNCURL_CONFIG.requestUrl
-  );
-  const [apiKey, setApiKey] = useState(
-    uncurlConfig?.apiKey || DEFAULT_UNCURL_CONFIG.apiKey
-  );
-  const [bearerToken, setBearerToken] = useState(
-    uncurlConfig?.bearerToken || ''
-  );
-  const [configSuccess, setConfigSuccess] = useState<string | null>(null);
-
-  // Pre-fill fields from storage or redux
-  useEffect(() => {
-    if (open) {
-      try {
-        const raw = localStorage.getItem(UNCURL_STORAGE_KEY) || sessionStorage.getItem(UNCURL_STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed.bearerToken) setBearerToken(parsed.bearerToken);
-          if (parsed.apiKey) setApiKey(parsed.apiKey);
-          if (parsed.requestUrl) setRequestUrl(parsed.requestUrl);
-        } else if (uncurlConfig?.bearerToken) {
-          setBearerToken(uncurlConfig.bearerToken);
-        }
-      } catch (e) {
-        console.error('Failed to parse saved uncurl credentials', e);
-      }
-    }
-  }, [open, uncurlConfig]);
-
-  // Live Auto-Save handler
-  const handleBearerTokenChange = (val: string) => {
-    setBearerToken(val);
-    try {
-      const existingRaw = localStorage.getItem(UNCURL_STORAGE_KEY);
-      const base = existingRaw ? JSON.parse(existingRaw) : DEFAULT_UNCURL_CONFIG;
-      const updated: UncurlConnectionConfig = {
-        ...base,
-        organization: 'uncurl:health',
-        requestUrl: requestUrl.trim() || DEFAULT_UNCURL_CONFIG.requestUrl,
-        apiKey: apiKey.trim() || DEFAULT_UNCURL_CONFIG.apiKey,
-        bearerToken: val.trim()
-      };
-      localStorage.setItem(UNCURL_STORAGE_KEY, JSON.stringify(updated));
-      sessionStorage.setItem(UNCURL_STORAGE_KEY, JSON.stringify(updated));
-      dispatch(setUncurlConfig(updated));
-    } catch (e) {
-      console.error('Failed to auto-save bearer token', e);
-    }
-  };
+  const tasqueeEmail = uncurlConfig?.bearerToken ? getJwtEmail(uncurlConfig.bearerToken) : '';
+  const tasqueeStatus = !uncurlConfig?.bearerToken
+    ? 'Not connected'
+    : hasTasqueeAutoRefresh()
+      ? `Signed in${tasqueeEmail ? ` as ${tasqueeEmail}` : ''} · auto-refresh`
+      : isTokenExpiring(uncurlConfig.bearerToken, 0)
+        ? 'Session expired — sign in again'
+        : 'Plain token (expires hourly)';
 
   const handleAuthenticate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -141,12 +100,7 @@ export const SecretWorkspaceDialog: React.FC<SecretWorkspaceDialogProps> = ({ op
 
   const handleSelectOrganization = (org: OrgType) => {
     if (org === 'uncurl:health') {
-      const newConfig: UncurlConnectionConfig = {
-        organization: 'uncurl:health',
-        requestUrl: requestUrl.trim(),
-        apiKey: apiKey.trim(),
-        bearerToken: bearerToken.trim(),
-      };
+      const newConfig: UncurlConnectionConfig = uncurlConfig || { ...DEFAULT_UNCURL_CONFIG, bearerToken: '' };
       dispatch(switchOrganization('uncurl:health'));
       dispatch(setUncurlConfig(newConfig));
     } else {
@@ -155,17 +109,10 @@ export const SecretWorkspaceDialog: React.FC<SecretWorkspaceDialogProps> = ({ op
     onClose();
   };
 
-  const handleSaveUncurlConfig = () => {
-    const newConfig: UncurlConnectionConfig = {
-      organization: 'uncurl:health',
-      requestUrl: requestUrl.trim(),
-      apiKey: apiKey.trim(),
-      bearerToken: bearerToken.trim(),
-    };
-    dispatch(setUncurlConfig(newConfig));
-    setConfigSuccess('Credentials saved permanently! Token will not be requested again.');
-    enqueueSnackbar('Tasquee Board credentials saved permanently!', { variant: 'success' });
-    setTimeout(() => setConfigSuccess(null), 3500);
+  const handleTasqueeConnected = (config: UncurlConnectionConfig) => {
+    dispatch(setUncurlConfig(config));
+    setShowTokenConfig(false);
+    onClose();
   };
 
   return (
@@ -442,7 +389,7 @@ export const SecretWorkspaceDialog: React.FC<SecretWorkspaceDialogProps> = ({ op
                     <Chip label="Supabase REST" size="small" sx={{ height: 20, fontSize: '0.68rem', fontWeight: 700, bgcolor: '#356854', color: '#fff' }} />
                   </Box>
                   <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block' }}>
-                    {uncurlConfig?.bearerToken ? 'Bearer Token Configured' : 'Token required'} • Dedicated Sheet
+                    {tasqueeStatus} • Dedicated Sheet
                   </Typography>
                 </Box>
               </Box>
@@ -472,81 +419,22 @@ export const SecretWorkspaceDialog: React.FC<SecretWorkspaceDialogProps> = ({ op
                   color: 'text.secondary'
                 }}
               >
-                {showTokenConfig ? 'Hide Tasquee Board Credentials' : 'Configure Tasquee Board API / Bearer Token'}
+                {showTokenConfig ? 'Hide Tasquee Connection' : 'Manage Tasquee Connection (Sign in / Sign out)'}
               </Button>
             </Box>
 
-            <Collapse in={showTokenConfig}>
-              <Paper
-                variant="outlined"
-                sx={{
-                  p: 2.5,
-                  borderRadius: 2.5,
-                  bgcolor: 'action.hover',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 2
-                }}
-              >
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  <KeyOutlinedIcon fontSize="small" sx={{ color: '#356854' }} />
-                  <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
-                    Tasquee Board Supabase Credentials
-                  </Typography>
-                </Box>
-
-                {configSuccess && (
-                  <Alert severity="success" sx={{ py: 0.5, borderRadius: 1.5 }}>
-                    {configSuccess}
-                  </Alert>
-                )}
-
-                <TextField
-                  label="Bearer Authorization Token"
-                  type="password"
-                  placeholder="Paste Bearer token without 'Bearer ' prefix..."
-                  size="small"
-                  fullWidth
-                  multiline
-                  rows={2}
-                  value={bearerToken}
-                  onChange={(e) => handleBearerTokenChange(e.target.value)}
-                  helperText={bearerToken ? "Token is saved permanently in your browser (Never lost on reload)" : "Paste Bearer token without 'Bearer ' prefix..."}
-                />
-
-                <TextField
-                  label="Request URL"
-                  size="small"
-                  fullWidth
-                  value={requestUrl}
-                  onChange={(e) => setRequestUrl(e.target.value)}
-                />
-
-                <TextField
-                  label="API Key"
-                  size="small"
-                  fullWidth
-                  type="password"
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                />
-
-                <Button
-                  variant="contained"
-                  size="small"
-                  onClick={handleSaveUncurlConfig}
-                  sx={{
-                    borderRadius: 2,
-                    fontWeight: 700,
-                    textTransform: 'none',
-                    bgcolor: '#356854',
-                    '&:hover': { bgcolor: '#285040' },
-                    alignSelf: 'flex-end'
-                  }}
-                >
-                  Save Credentials
-                </Button>
-              </Paper>
+            <Collapse in={showTokenConfig} unmountOnExit>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5 }}>
+                <KeyOutlinedIcon fontSize="small" sx={{ color: '#356854' }} />
+                <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+                  Tasquee Connection
+                </Typography>
+              </Box>
+              <TasqueeConnectPanel
+                onConnected={handleTasqueeConnected}
+                onContinue={() => handleSelectOrganization('uncurl:health')}
+                continueLabel="Open Tasquee Board"
+              />
             </Collapse>
           </Box>
         )}

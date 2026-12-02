@@ -30,6 +30,8 @@ import CloudQueueIcon from '@mui/icons-material/CloudQueue';
 import BusinessIcon from '@mui/icons-material/Business';
 import FlashOnIcon from '@mui/icons-material/FlashOn';
 import { setConnection, setUncurlConfig } from './connectionSlice';
+import { hasTasqueeAutoRefresh, isTokenExpiring } from '../../services/tasqueeAuth';
+import { TasqueeConnectPanel } from '../tasqueeAuth/TasqueeConnectPanel';
 import { validateAzureConnection } from '../../services/azureDevOpsApi';
 import { DEFAULT_UNCURL_CONFIG } from '../../services/uncurlApi';
 import { formatApiError } from '../../utils/errorUtils';
@@ -47,30 +49,35 @@ export const ConnectionForm: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Uncurl (Tasquee Board) direct login state
-  const [uncurlToken, setUncurlToken] = useState<string>(() => {
+  // Uncurl (Tasquee Board) login — uses the saved, auto-refreshing Tasquee session
+  const getSavedUncurlConfig = (): UncurlConnectionConfig => {
     try {
       const raw = localStorage.getItem('uncurl_health_session') || sessionStorage.getItem('uncurl_health_session');
       if (raw) {
         const parsed = JSON.parse(raw);
-        return parsed.bearerToken || '';
+        return {
+          organization: 'uncurl:health',
+          requestUrl: parsed.requestUrl || DEFAULT_UNCURL_CONFIG.requestUrl,
+          apiKey: parsed.apiKey || DEFAULT_UNCURL_CONFIG.apiKey,
+          bearerToken: parsed.bearerToken || '',
+        };
       }
     } catch {
       // ignore
     }
-    return '';
-  });
-  const [showUncurlToken, setShowUncurlToken] = useState(false);
+    return { ...DEFAULT_UNCURL_CONFIG, bearerToken: '' };
+  };
 
-  const handleUncurlLogin = (tokenOverride?: string) => {
+  const handleUncurlLogin = (configOverride?: UncurlConnectionConfig) => {
     setError(null);
-    const token = tokenOverride !== undefined ? tokenOverride.trim() : uncurlToken.trim();
-    const config: UncurlConnectionConfig = {
-      organization: 'uncurl:health',
-      requestUrl: DEFAULT_UNCURL_CONFIG.requestUrl,
-      apiKey: DEFAULT_UNCURL_CONFIG.apiKey,
-      bearerToken: token,
-    };
+    const config = configOverride || getSavedUncurlConfig();
+    const hasUsableSession =
+      !!config.bearerToken && (hasTasqueeAutoRefresh() || !isTokenExpiring(config.bearerToken, 0));
+    if (!configOverride && !hasUsableSession) {
+      // No valid session yet: show the Tasquee sign-in panel instead of opening an empty board
+      setActiveTab('uncurl');
+      return;
+    }
     dispatch(setUncurlConfig(config));
   };
 
@@ -118,16 +125,17 @@ export const ConnectionForm: React.FC = () => {
   return (
     <Box
       sx={{
-        height: '100vh',
-        width: '100vw',
-        maxHeight: '100vh',
+        // Single-screen layout: the page itself never scrolls
+        height: '100dvh',
+        width: '100%',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         position: 'relative',
         overflow: 'hidden',
         bgcolor: (theme) => (theme.palette.mode === 'dark' ? '#070b15' : '#f4f6fb'),
-        p: { xs: 2, sm: 3 },
+        px: { xs: 0, sm: 1 },
+        py: { xs: 1.5, sm: 2 },
       }}
     >
       {/* Background Glow Blobs */}
@@ -158,17 +166,29 @@ export const ConnectionForm: React.FC = () => {
         }}
       />
 
-      <Container maxWidth="lg" sx={{ position: 'relative', zIndex: 1, my: 'auto' }}>
+      <Container
+        maxWidth="lg"
+        sx={{ position: 'relative', zIndex: 1, height: '100%', display: 'flex', alignItems: 'center', px: { xs: 1.5, sm: 3 } }}
+      >
         <Box
           sx={{
+            width: '100%',
+            maxHeight: '100%',
             display: 'grid',
-            gridTemplateColumns: { xs: '1fr', md: '1.05fr 0.95fr' },
-            gap: { xs: 3, md: 5 },
+            gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1.05fr) minmax(0, 0.95fr)' },
+            gap: { xs: 2, md: 5 },
             alignItems: 'center',
+            justifyItems: { xs: 'center', md: 'stretch' },
           }}
         >
-          {/* Left Column: Brand Showcase & Features */}
-          <Box sx={{ pr: { md: 1 } }}>
+          {/* Left Column: Brand Showcase & Features (desktop only, so mobile fits on one screen) */}
+          <Box
+            sx={{
+              pr: { md: 1 },
+              minWidth: 0,
+              display: { xs: 'none', md: 'block' },
+            }}
+          >
             <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 1.2, mb: 2 }}>
               <Box
                 sx={{
@@ -287,8 +307,15 @@ export const ConnectionForm: React.FC = () => {
           <Card
             elevation={0}
             sx={{
-              p: { xs: 2.5, sm: 3 },
-              borderRadius: 3.5,
+              p: { xs: 2, sm: 2.5 },
+              borderRadius: { xs: 3, sm: 3.5 },
+              minWidth: 0,
+              width: '100%',
+              maxWidth: { xs: 480, md: 'none' },
+              // Fit inside the screen; only on very short screens does the card scroll internally
+              maxHeight: { xs: 'calc(100dvh - 24px)', sm: 'calc(100dvh - 32px)' },
+              overflowY: 'auto',
+              scrollbarWidth: 'thin',
               border: '1px solid',
               borderColor: (theme) =>
                 theme.palette.mode === 'dark'
@@ -305,15 +332,15 @@ export const ConnectionForm: React.FC = () => {
                   : '0 15px 35px rgba(0, 0, 0, 0.05), 0 0 25px rgba(0, 180, 216, 0.05)',
             }}
           >
-            <Box sx={{ textAlign: 'center', mb: 2 }}>
+            <Box sx={{ textAlign: 'center', mb: 1.5 }}>
               <Box
                 sx={{
                   display: 'inline-flex',
-                  p: 1,
+                  p: 0.8,
                   borderRadius: '50%',
                   bgcolor: 'rgba(0, 180, 216, 0.08)',
                   border: '1px solid rgba(0, 180, 216, 0.22)',
-                  mb: 1,
+                  mb: 0.6,
                 }}
               >
                 <img
@@ -339,7 +366,7 @@ export const ConnectionForm: React.FC = () => {
                 p: 0.5,
                 bgcolor: (theme) => (theme.palette.mode === 'dark' ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.04)'),
                 borderRadius: 2.5,
-                mb: 2.2,
+                mb: 1.6,
                 border: '1px solid',
                 borderColor: 'divider',
               }}
@@ -352,7 +379,11 @@ export const ConnectionForm: React.FC = () => {
                 sx={{
                   borderRadius: 2,
                   py: 0.7,
-                  fontSize: '0.78rem',
+                  px: { xs: 0.5, sm: 1 },
+                  minWidth: 0,
+                  whiteSpace: 'nowrap',
+                  fontSize: { xs: '0.72rem', sm: '0.78rem' },
+                  '& .MuiButton-startIcon': { display: { xs: 'none', sm: 'inherit' } },
                   fontWeight: activeTab === 'azure' ? 750 : 550,
                   bgcolor: activeTab === 'azure' ? (theme) => (theme.palette.mode === 'dark' ? 'rgba(0, 180, 216, 0.16)' : '#ffffff') : 'transparent',
                   color: activeTab === 'azure' ? '#00b4d8' : 'text.secondary',
@@ -372,7 +403,11 @@ export const ConnectionForm: React.FC = () => {
                 sx={{
                   borderRadius: 2,
                   py: 0.7,
-                  fontSize: '0.78rem',
+                  px: { xs: 0.5, sm: 1 },
+                  minWidth: 0,
+                  whiteSpace: 'nowrap',
+                  fontSize: { xs: '0.72rem', sm: '0.78rem' },
+                  '& .MuiButton-startIcon': { display: { xs: 'none', sm: 'inherit' } },
                   fontWeight: activeTab === 'uncurl' ? 750 : 550,
                   bgcolor: activeTab === 'uncurl' ? (theme) => (theme.palette.mode === 'dark' ? 'rgba(53, 104, 84, 0.28)' : '#ffffff') : 'transparent',
                   color: activeTab === 'uncurl' ? '#356854' : 'text.secondary',
@@ -529,114 +564,19 @@ export const ConnectionForm: React.FC = () => {
             ) : (
               /* uncurl:health Dedicated Direct View */
               <Stack spacing={1.8}>
-                <Paper
-                  variant="outlined"
-                  sx={{
-                    p: 1.6,
-                    borderRadius: 2,
-                    bgcolor: 'rgba(53, 104, 84, 0.07)',
-                    border: '1px solid rgba(53, 104, 84, 0.25)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 0.6,
-                  }}
-                >
-                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <Typography variant="subtitle2" sx={{ fontWeight: 800, color: '#356854' }}>
-                      uncurl:health Board
-                    </Typography>
-                    <Chip
-                      label="No Azure PAT Required"
-                      size="small"
-                      sx={{ bgcolor: '#356854', color: '#fff', fontWeight: 700, fontSize: '0.68rem', height: 20 }}
-                    />
-                  </Box>
-                  <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.74rem', lineHeight: 1.35 }}>
-                    Access Tasquee & Supabase board tasks directly. Azure DevOps credentials and PAT are not needed for this board.
-                  </Typography>
-                </Paper>
-
-                <TextField
-                  label="Bearer Authorization Token"
-                  placeholder="Paste Bearer token (optional if already saved)"
-                  type={showUncurlToken ? 'text' : 'password'}
-                  value={uncurlToken}
-                  onChange={(e) => setUncurlToken(e.target.value)}
-                  fullWidth
-                  size="small"
-                  variant="outlined"
-                  helperText={
-                    uncurlToken
-                      ? '✓ Bearer token detected for Supabase card authorization'
-                      : 'Paste Bearer token, or the full sb-…-auth-token session JSON from Tasquee Local Storage for auto-refresh'
-                  }
-                  slotProps={{
-                    input: {
-                      endAdornment: (
-                        <InputAdornment position="end">
-                          <IconButton
-                            onClick={() => setShowUncurlToken(!showUncurlToken)}
-                            edge="end"
-                            aria-label="toggle token visibility"
-                            size="small"
-                          >
-                            {showUncurlToken ? <VisibilityOff sx={{ fontSize: 18 }} /> : <Visibility sx={{ fontSize: 18 }} />}
-                          </IconButton>
-                        </InputAdornment>
-                      ),
-                    },
-                  }}
+                {/* Switching back to Azure is done with the selector above */}
+                <TasqueeConnectPanel
+                  compact
+                  onConnected={(cfg) => handleUncurlLogin(cfg)}
+                  onContinue={(cfg) => handleUncurlLogin(cfg)}
+                  continueLabel="Open uncurl:health Board"
                 />
-
-                <Button
-                  variant="contained"
-                  fullWidth
-                  size="medium"
-                  onClick={() => handleUncurlLogin()}
-                  startIcon={<FlashOnIcon sx={{ color: '#6ee7b7' }} />}
-                  sx={{
-                    py: 1.1,
-                    fontSize: '0.9rem',
-                    borderRadius: 2,
-                    fontWeight: 700,
-                    textTransform: 'none',
-                    bgcolor: '#356854',
-                    color: '#ffffff',
-                    boxShadow: '0 4px 14px rgba(53, 104, 84, 0.35)',
-                    '&:hover': {
-                      bgcolor: '#285040',
-                      boxShadow: '0 6px 18px rgba(53, 104, 84, 0.45)',
-                    },
-                  }}
-                >
-                  Open uncurl:health Board
-                </Button>
-
-                <Divider sx={{ my: 1.2 }}>
-                  <Chip
-                    label="OR"
-                    size="small"
-                    sx={{ fontSize: '0.7rem', fontWeight: 700, height: 20, bgcolor: 'action.hover' }}
-                  />
-                </Divider>
-
-                <Stack spacing={1.2}>
-                  <Button
-                    variant="outlined"
-                    fullWidth
-                    size="small"
-                    onClick={() => setActiveTab('azure')}
-                    startIcon={<CloudQueueIcon sx={{ fontSize: 18 }} />}
-                    sx={{ py: 0.9, borderRadius: 2, fontWeight: 650, fontSize: '0.82rem', textTransform: 'none' }}
-                  >
-                    Switch to Azure DevOps (safbsdev)
-                  </Button>
-                </Stack>
               </Stack>
             )}
 
             <Box
               sx={{
+                display: activeTab === 'azure' ? 'flex' : 'none',
                 mt: 1.8,
                 p: 1.2,
                 px: 1.5,
@@ -645,7 +585,6 @@ export const ConnectionForm: React.FC = () => {
                   theme.palette.mode === 'dark' ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)',
                 border: '1px solid',
                 borderColor: 'divider',
-                display: 'flex',
                 alignItems: 'center',
                 gap: 1.2,
               }}

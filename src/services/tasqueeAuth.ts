@@ -49,6 +49,33 @@ export const getJwtExpiry = (token: string): number | null => {
   }
 };
 
+/** Decodes the email of the signed-in user from the JWT (if present). */
+export const getJwtEmail = (token: string): string => {
+  try {
+    const payload = stripBearer(token).split('.')[1];
+    if (!payload) return '';
+    const json = atob(payload.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(payload.length / 4) * 4, '='));
+    const data = JSON.parse(json);
+    return (data.email || data.user_metadata?.email || '') as string;
+  } catch {
+    return '';
+  }
+};
+
+/** Name of the localStorage key in which the Tasquee web app keeps its Supabase session. */
+export const TASQUEE_SESSION_STORAGE_KEY = 'sb-qoqnojeyetyicosfifdu-auth-token';
+
+/** One-liner the user can run in the Tasquee tab's DevTools console to copy the session. */
+export const TASQUEE_COPY_SESSION_SNIPPET = `copy(localStorage.getItem('${TASQUEE_SESSION_STORAGE_KEY}'))`;
+
+/**
+ * Forgets the Tasquee session in this app only (does NOT log out the Tasquee web app).
+ */
+export const clearTasqueeSession = (): void => {
+  setStoredRefreshToken(null);
+  writeStoredAccessToken('');
+};
+
 /** True when the token is expired or will expire within `marginSeconds`. Unknown expiry counts as valid. */
 export const isTokenExpiring = (token: string, marginSeconds = REFRESH_MARGIN_SECONDS): boolean => {
   const exp = getJwtExpiry(token);

@@ -7,9 +7,32 @@ export const NEFUZA_GOOGLE_SHEET_ID = '17ZajNMt4Ri4crPXJzhQMmrdJ3NpNxFEdxKttFI1K
 export const NEFUZA_GOOGLE_SHEET_URL =
   'https://docs.google.com/spreadsheets/d/17ZajNMt4Ri4crPXJzhQMmrdJ3NpNxFEdxKttFI1KGRY/edit?gid=1400103783#gid=1400103783';
 
-export const UNCURL_GOOGLE_SHEET_ID = '1M5MrdIIpSVDYe77m9sbxbD1_QXiAw8qLgrpWcsCnjUo';
+export const UNCURL_GOOGLE_SHEET_ID = '1PE5St0OIyBbrIlh5Ul8SBF6D1ZNjUwhHT1ST8PNZPU8';
 export const UNCURL_GOOGLE_SHEET_URL =
-  'https://docs.google.com/spreadsheets/d/1M5MrdIIpSVDYe77m9sbxbD1_QXiAw8qLgrpWcsCnjUo/edit?gid=1581857269#gid=1581857269';
+  'https://docs.google.com/spreadsheets/d/1PE5St0OIyBbrIlh5Ul8SBF6D1ZNjUwhHT1ST8PNZPU8/edit?gid=1919381710#gid=1919381710';
+
+export const UNCURL_CUSTOM_SHEET_URL_KEY = 'uncurl_custom_sheet_url';
+export const NEFUZA_CUSTOM_SHEET_URL_KEY = 'nefuza_custom_sheet_url';
+
+/** Spreadsheet IDs that are no longer used; any saved URL pointing to them is discarded. */
+const RETIRED_SPREADSHEET_IDS = ['1M5MrdIIpSVDYe77m9sbxbD1_QXiAw8qLgrpWcsCnjUo'];
+
+/**
+ * Returns the user's saved custom sheet URL for an org, discarding (and deleting)
+ * any saved URL that points to a retired spreadsheet.
+ */
+export const getSavedCustomSheetUrl = (storageKey: string): string => {
+  try {
+    const saved = localStorage.getItem(storageKey)?.trim() || '';
+    if (saved && RETIRED_SPREADSHEET_IDS.some((id) => saved.includes(id))) {
+      localStorage.removeItem(storageKey);
+      return '';
+    }
+    return saved;
+  } catch {
+    return '';
+  }
+};
 
 export const TARGET_GOOGLE_SHEET_ID = NEFUZA_GOOGLE_SHEET_ID;
 
@@ -35,8 +58,8 @@ export const extractSpreadsheetId = (urlOrId: string): string => {
 
 export const getOrgGoogleSheetDetails = (org?: string): OrgSheetDetails => {
   const isUncurl = org === 'uncurl:health';
-  const customUrlKey = isUncurl ? 'uncurl_custom_sheet_url' : 'nefuza_custom_sheet_url';
-  const customUrl = localStorage.getItem(customUrlKey)?.trim();
+  const customUrlKey = isUncurl ? UNCURL_CUSTOM_SHEET_URL_KEY : NEFUZA_CUSTOM_SHEET_URL_KEY;
+  const customUrl = getSavedCustomSheetUrl(customUrlKey);
 
   let spreadsheetId = isUncurl ? UNCURL_GOOGLE_SHEET_ID : NEFUZA_GOOGLE_SHEET_ID;
   let sheetUrl = isUncurl ? UNCURL_GOOGLE_SHEET_URL : NEFUZA_GOOGLE_SHEET_URL;

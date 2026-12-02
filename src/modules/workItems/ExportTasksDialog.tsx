@@ -58,7 +58,10 @@ import {
   syncTasksToGoogleSheet,
   getOrgGoogleSheetDetails,
   getGoogleAppsScriptCode,
-  extractSpreadsheetId
+  extractSpreadsheetId,
+  getSavedCustomSheetUrl,
+  UNCURL_CUSTOM_SHEET_URL_KEY,
+  NEFUZA_CUSTOM_SHEET_URL_KEY
 } from '../../utils/googleSheetsSync';
 import { formatApiError } from '../../utils/errorUtils';
 
@@ -121,12 +124,12 @@ export const ExportTasksDialog: React.FC<ExportTasksDialogProps> = ({
   const orgSheet = useMemo(() => getOrgGoogleSheetDetails(activeOrg), [activeOrg]);
 
   const sheetUrlStorageKey = useMemo(() => {
-    return activeOrg === 'uncurl:health' ? 'uncurl_custom_sheet_url' : 'nefuza_custom_sheet_url';
+    return activeOrg === 'uncurl:health' ? UNCURL_CUSTOM_SHEET_URL_KEY : NEFUZA_CUSTOM_SHEET_URL_KEY;
   }, [activeOrg]);
 
   // Google Sheet URL state (dynamic per organization)
   const [customSheetUrl, setCustomSheetUrl] = useState(() => {
-    return localStorage.getItem(sheetUrlStorageKey) || orgSheet.sheetUrl;
+    return getSavedCustomSheetUrl(sheetUrlStorageKey) || orgSheet.sheetUrl;
   });
 
   // Google Sheets Cloud Sync state (separated per organization)
@@ -136,7 +139,7 @@ export const ExportTasksDialog: React.FC<ExportTasksDialogProps> = ({
 
   // Re-sync sheet URL and webhook URL if active organization changes
   useEffect(() => {
-    setCustomSheetUrl(localStorage.getItem(sheetUrlStorageKey) || orgSheet.sheetUrl);
+    setCustomSheetUrl(getSavedCustomSheetUrl(sheetUrlStorageKey) || orgSheet.sheetUrl);
     setWebhookUrl(localStorage.getItem(orgSheet.storageKey) || '');
   }, [orgSheet.storageKey, sheetUrlStorageKey, orgSheet.sheetUrl]);
 
